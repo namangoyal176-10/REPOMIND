@@ -299,7 +299,7 @@ def get_analysis_insights(analysis_id: str, db: Session = Depends(get_db)):
     total_symbols = sum(m[2] for m in file_meta.values())
 
     edges = db.execute(
-        select(DependencyEdge.source_node_id, DependencyEdge.target_node_id, DependencyEdge.edge_type)
+        select(DependencyEdge.source_key, DependencyEdge.target_key, DependencyEdge.edge_type)
         .where(DependencyEdge.analysis_id == analysis_id)
     ).all()
 
