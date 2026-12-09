@@ -151,9 +151,10 @@ class GeminiAIProvider:
 
         context_blocks = []
         for idx, ch in enumerate(context_chunks, start=1):
+            body = ch.get("content") or ch.get("snippet") or ""
             context_blocks.append(
                 f"### Context {idx}: `{ch['file_path']}` (lines {ch['start_line']}-{ch['end_line']})\n"
-                f"```\n{ch['content'][:3500]}\n```"
+                f"```\n{body[:3500]}\n```"
             )
 
         history_text = ""
@@ -194,7 +195,7 @@ class GeminiAIProvider:
         )
 
         context_blocks = "\n\n".join(
-            f"`{c['file_path']}` (lines {c['start_line']}-{c['end_line']}):\n```\n{c['content'][:2000]}\n```"
+            f"`{c['file_path']}` (lines {c['start_line']}-{c['end_line']}):\n```\n{(c.get('content') or c.get('snippet') or '')[:2000]}\n```"
             for c in context_chunks[:5]
         )
         prompt = (

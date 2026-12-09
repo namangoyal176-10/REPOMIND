@@ -480,6 +480,7 @@ def search_code_chunks(
                             "start_line": ch.start_line,
                             "end_line": ch.end_line,
                             "snippet": ch.content[:600],
+                            "content": ch.content[:3500],
                             "symbol_name": ch.symbol_name,
                             "match_type": "semantic",
                         }
@@ -505,6 +506,7 @@ def search_code_chunks(
             "start_line": ch.start_line,
             "end_line": ch.end_line,
             "snippet": ch.content[:600],
+            "content": ch.content[:3500],
             "symbol_name": ch.symbol_name,
             "match_type": "keyword",
         }

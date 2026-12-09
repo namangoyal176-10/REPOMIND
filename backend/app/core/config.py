@@ -25,8 +25,8 @@ class Settings(BaseSettings):
 
     # Gemini AI
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
-    chat_model: str = Field(default="gemini-2.5-flash", alias="CHAT_MODEL")
-    embedding_model: str = Field(default="text-embedding-004", alias="EMBEDDING_MODEL")
+    chat_model: str = Field(default="gemini-3.5-flash-lite", alias="CHAT_MODEL")
+    embedding_model: str = Field(default="gemini-embedding-001", alias="EMBEDDING_MODEL")
 
     # Database
     database_url: str = Field(default="sqlite:///./repomind.db", alias="DATABASE_URL")
