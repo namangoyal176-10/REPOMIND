@@ -125,20 +125,19 @@ export function FileExplorerView({
   useEffect(() => {
     api.getTree(analysisId).then((res) => {
       setTree(res.tree);
-      if (!selectedPath) {
-        // Find first analyzed file
-        const findFirst = (nodes: TreeNode[]): string | null => {
-          for (const n of nodes) {
-            if (n.type === "file" && n.analyzed) return n.path;
-            if (n.children) {
-              const found = findFirst(n.children);
-              if (found) return found;
-            }
+      const findFirst = (nodes: TreeNode[]): string | null => {
+        for (const n of nodes) {
+          if (n.type === "file" && n.analyzed) return n.path;
+          if (n.children) {
+            const found = findFirst(n.children);
+            if (found) return found;
           }
-          return null;
-        };
-        const first = findFirst(res.tree);
-        if (first) setSelectedPath(first);
+        }
+        return null;
+      };
+      const first = findFirst(res.tree);
+      if (first) {
+        setSelectedPath((prev) => prev ?? first);
       }
     });
   }, [analysisId]);

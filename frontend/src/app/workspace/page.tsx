@@ -86,9 +86,14 @@ function WorkspaceContent() {
   // Sync URL query param
   useEffect(() => {
     const paramId = searchParams.get("analysisId");
-    if (paramId && paramId !== analysisId) {
-      setAnalysisId(paramId);
-      setActiveTab("overview");
+    if (paramId) {
+      setAnalysisId((prev) => {
+        if (prev !== paramId) {
+          setActiveTab("overview");
+          return paramId;
+        }
+        return prev;
+      });
     }
   }, [searchParams]);
 

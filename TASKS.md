@@ -49,4 +49,4 @@ Track verified implementation progress across all phases. Never mark a task comp
 - [x] Create `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`
 - [x] Create `.github/workflows/ci.yml`
 - [x] Complete `README.md`
-- [ ] Commit & push verified source code to `origin/main`
+- [x] Commit & push verified source code to `origin/main`
