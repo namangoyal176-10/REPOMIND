@@ -10,7 +10,7 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Maximize2, Minimize2, Search } from "lucide-react";
+import { Check, Copy, Maximize2, Minimize2, Search } from "lucide-react";
 import { api } from "@/services/api";
 import type { GraphEdgeData, GraphNodeData } from "@/types/repomind";
 
@@ -35,6 +35,31 @@ export function ArchitectureView({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedNode, setSelectedNode] = useState<GraphNodeData | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [copiedMermaid, setCopiedMermaid] = useState(false);
+
+  function handleCopyMermaid() {
+    const internalEdges = rawEdges.filter((e) => e.edge_type === "internal").slice(0, 60);
+    const sanitizeId = (id: string) =>
+      "n_" + id.replace(/[^a-zA-Z0-9_]/g, "_").slice(-40);
+    const lines = ["flowchart LR"];
+    const declared = new Set<string>();
+    for (const e of internalEdges) {
+      const sId = sanitizeId(e.source);
+      const tId = sanitizeId(e.target);
+      if (!declared.has(sId)) {
+        lines.push(`  ${sId}["${e.source.replace(/"/g, "'")}"]`);
+        declared.add(sId);
+      }
+      if (!declared.has(tId)) {
+        lines.push(`  ${tId}["${e.target.replace(/"/g, "'")}"]`);
+        declared.add(tId);
+      }
+      lines.push(`  ${sId} --> ${tId}`);
+    }
+    navigator.clipboard.writeText(lines.join("\n"));
+    setCopiedMermaid(true);
+    setTimeout(() => setCopiedMermaid(false), 1800);
+  }
 
   useEffect(() => {
     api.getGraph(analysisId).then((res) => {
@@ -169,6 +194,24 @@ export function ArchitectureView({
           <span className="hidden sm:inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E]" /> External
           </span>
+          <button
+            type="button"
+            onClick={handleCopyMermaid}
+            title="Copy Mermaid flowchart of internal module dependencies"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-color)] hover:border-[#8B5CF6] text-xs cursor-pointer"
+          >
+            {copiedMermaid ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Mermaid</span>
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setFullscreen((f) => !f)}

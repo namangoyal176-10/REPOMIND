@@ -281,3 +281,64 @@ class HealthResponse(BaseModel):
     ai_enabled: bool
     database_type: str
     github_token_configured: bool
+
+
+class CentralModuleStat(BaseModel):
+    path: str
+    language: Optional[str] = None
+    in_degree: int
+    out_degree: int
+    line_count: int = 0
+
+
+class FileHotspotStat(BaseModel):
+    path: str
+    language: Optional[str] = None
+    line_count: int
+    symbol_count: int
+
+
+class ReadinessSignal(BaseModel):
+    key: str
+    label: str
+    present: bool
+    evidence_path: Optional[str] = None
+
+
+class InsightsResponse(BaseModel):
+    analysis_id: str
+    total_lines: int
+    total_symbols: int
+    internal_edges: int
+    external_edges: int
+    central_modules: List[CentralModuleStat]
+    largest_files: List[FileHotspotStat]
+    circular_dependencies: List[List[str]]
+    readiness_signals: List[ReadinessSignal]
+
+
+class CompareRepoSummary(BaseModel):
+    analysis_id: str
+    full_name: str
+    html_url: str
+    description: Optional[str] = None
+    primary_language: Optional[str] = None
+    license_name: Optional[str] = None
+    stars_count: int
+    forks_count: int
+    open_issues_count: int
+    analyzed_files_count: int
+    total_lines: int
+    total_symbols: int
+    internal_edges: int
+    external_edges: int
+    languages: List[LanguageStat]
+    detected_frameworks: List[str]
+    detected_dependencies: List[str]
+
+
+class CompareResponse(BaseModel):
+    left: CompareRepoSummary
+    right: CompareRepoSummary
+    shared_dependencies: List[str]
+    shared_frameworks: List[str]

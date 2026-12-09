@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  ArrowLeftRight,
   Bookmark,
   Bot,
   ChevronLeft,
@@ -35,6 +36,7 @@ import { AiAssistantView } from "@/features/workspace/AiAssistantView";
 import { CodeSearchView } from "@/features/workspace/CodeSearchView";
 import { IssuesView } from "@/features/workspace/IssuesView";
 import { RoadmapView } from "@/features/workspace/RoadmapView";
+import { CompareView } from "@/features/workspace/CompareView";
 import {
   SavedAnalysesView,
   SettingsView,
@@ -48,6 +50,7 @@ type WorkspaceTab =
   | "search"
   | "issues"
   | "roadmap"
+  | "compare"
   | "saved"
   | "settings";
 
@@ -59,6 +62,7 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: React.ElementType; req
   { id: "search", label: "Code Search", icon: Search, requiresRepo: true },
   { id: "issues", label: "Open Issues", icon: AlertCircle, requiresRepo: true },
   { id: "roadmap", label: "Contribution Roadmap", icon: Compass, requiresRepo: true },
+  { id: "compare", label: "Compare Repos", icon: ArrowLeftRight },
   { id: "saved", label: "Saved Analyses", icon: Bookmark },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -342,14 +346,22 @@ function WorkspaceContent() {
             </div>
           )}
 
+          {activeTab === "compare" && (
+            <CompareView
+              currentAnalysisId={analysisId}
+              onSelectAnalysis={selectSavedAnalysis}
+            />
+          )}
           {activeTab === "saved" && (
             <SavedAnalysesView onSelectAnalysis={selectSavedAnalysis} />
           )}
           {activeTab === "settings" && <SettingsView />}
 
-          {activeTab !== "saved" && activeTab !== "settings" && overview && (
+          {activeTab !== "saved" && activeTab !== "settings" && activeTab !== "compare" && overview && (
             <>
-              {activeTab === "overview" && <OverviewView data={overview} />}
+              {activeTab === "overview" && (
+                <OverviewView data={overview} onOpenFile={openFileInExplorer} />
+              )}
               {activeTab === "explorer" && (
                 <FileExplorerView
                   analysisId={overview.analysis_id}

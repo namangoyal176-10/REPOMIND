@@ -210,3 +210,64 @@ export interface HealthStatus {
   database_type: string;
   github_token_configured: boolean;
 }
+
+export interface CentralModuleStat {
+  path: string;
+  language?: string | null;
+  in_degree: number;
+  out_degree: number;
+  line_count: number;
+}
+
+export interface FileHotspotStat {
+  path: string;
+  language?: string | null;
+  line_count: number;
+  symbol_count: number;
+}
+
+export interface ReadinessSignal {
+  key: string;
+  label: string;
+  present: boolean;
+  evidence_path?: string | null;
+}
+
+export interface InsightsData {
+  analysis_id: string;
+  total_lines: number;
+  total_symbols: number;
+  internal_edges: number;
+  external_edges: number;
+  central_modules: CentralModuleStat[];
+  largest_files: FileHotspotStat[];
+  circular_dependencies: string[][];
+  readiness_signals: ReadinessSignal[];
+}
+
+export interface CompareRepoSummary {
+  analysis_id: string;
+  full_name: string;
+  html_url: string;
+  description?: string | null;
+  primary_language?: string | null;
+  license_name?: string | null;
+  stars_count: number;
+  forks_count: number;
+  open_issues_count: number;
+  analyzed_files_count: number;
+  total_lines: number;
+  total_symbols: number;
+  internal_edges: number;
+  external_edges: number;
+  languages: LanguageStat[];
+  detected_frameworks: string[];
+  detected_dependencies: string[];
+}
+
+export interface CompareData {
+  left: CompareRepoSummary;
+  right: CompareRepoSummary;
+  shared_dependencies: string[];
+  shared_frameworks: string[];
+}

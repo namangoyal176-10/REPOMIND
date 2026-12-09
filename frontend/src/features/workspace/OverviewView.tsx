@@ -1,17 +1,22 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   Archive,
   CheckCircle2,
   Download,
   ExternalLink,
   FileCode2,
+  Flame,
   GitFork,
+  Network,
   Scale,
+  ShieldCheck,
   Sparkles,
   Star,
+  XCircle,
 } from "lucide-react";
 import {
   Bar,
@@ -26,11 +31,34 @@ import {
 } from "recharts";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { OverviewData } from "@/types/repomind";
+import { api } from "@/services/api";
+import type { InsightsData, OverviewData } from "@/types/repomind";
 
 const CHART_COLORS = ["#8B5CF6", "#22D3EE", "#22C55E", "#F59E0B", "#EC4899", "#6366F1"];
 
-export function OverviewView({ data }: { data: OverviewData }) {
+export function OverviewView({
+  data,
+  onOpenFile,
+}: {
+  data: OverviewData;
+  onOpenFile?: (path: string) => void;
+}) {
+  const [insights, setInsights] = useState<InsightsData | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getInsights(data.analysis_id)
+      .then((res) => {
+        if (!cancelled) setInsights(res);
+      })
+      .catch(() => {
+        if (!cancelled) setInsights(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.analysis_id]);
   function exportMarkdownReport() {
     const lines = [
       `# RepoMind Analysis Report: ${data.full_name}`,
@@ -312,6 +340,171 @@ export function OverviewView({ data }: { data: OverviewData }) {
           </p>
         )}
       </div>
+
+      {/* Architecture Intelligence & Codebase Hotspots */}
+      {insights && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold flex items-center gap-2">
+              <Activity className="w-5 h-5 text-[#22D3EE]" />
+              Architecture Intelligence &amp; Codebase Hotspots
+            </h2>
+            <span className="text-xs text-[var(--text-secondary)]">
+              Computed from static AST &amp; dependency graph analysis
+            </span>
+          </div>
+
+          {/* Codebase Footprint Strip */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4">
+              <div className="text-xs text-[var(--text-secondary)]">Analyzed Lines</div>
+              <div className="text-xl font-bold mt-1">{insights.total_lines.toLocaleString()}</div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4">
+              <div className="text-xs text-[var(--text-secondary)]">Parsed Symbols</div>
+              <div className="text-xl font-bold mt-1">{insights.total_symbols.toLocaleString()}</div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4">
+              <div className="text-xs text-[var(--text-secondary)]">Internal Module Edges</div>
+              <div className="text-xl font-bold mt-1 text-[#8B5CF6]">{insights.internal_edges}</div>
+            </div>
+            <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4">
+              <div className="text-xs text-[var(--text-secondary)]">External Package Edges</div>
+              <div className="text-xl font-bold mt-1 text-[#22D3EE]">{insights.external_edges}</div>
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            {/* Architectural Hubs */}
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold flex items-center gap-2">
+                  <Network className="w-4 h-4 text-[#8B5CF6]" />
+                  Architectural Hubs (Most Imported)
+                </h3>
+                <span className="text-[11px] text-[var(--text-secondary)]">fan-in / fan-out</span>
+              </div>
+              {insights.central_modules.length > 0 ? (
+                <div className="space-y-2">
+                  {insights.central_modules.map((mod) => (
+                    <button
+                      key={mod.path}
+                      type="button"
+                      onClick={() => onOpenFile?.(mod.path)}
+                      className="w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[var(--bg-secondary)] hover:border-[#8B5CF6]/50 border border-transparent transition cursor-pointer"
+                    >
+                      <span className="text-xs font-mono truncate">{mod.path}</span>
+                      <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                        <span className="px-2 py-0.5 rounded bg-[#8B5CF6]/15 text-[#A78BFA]">
+                          {mod.in_degree} in
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE]">
+                          {mod.out_degree} out
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  No internal module imports detected in analyzed files.
+                </p>
+              )}
+            </div>
+
+            {/* Largest / Densest Files */}
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#F59E0B]" />
+                  Codebase Hotspots (Lines &amp; Symbols)
+                </h3>
+                <span className="text-[11px] text-[var(--text-secondary)]">Click to inspect</span>
+              </div>
+              {insights.largest_files.length > 0 ? (
+                <div className="space-y-2">
+                  {insights.largest_files.map((file) => (
+                    <button
+                      key={file.path}
+                      type="button"
+                      onClick={() => onOpenFile?.(file.path)}
+                      className="w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[var(--bg-secondary)] hover:border-[#22D3EE]/50 border border-transparent transition cursor-pointer"
+                    >
+                      <span className="text-xs font-mono truncate">{file.path}</span>
+                      <div className="flex items-center gap-2 shrink-0 text-[11px] text-[var(--text-secondary)]">
+                        <span>{file.line_count} lines</span>
+                        <span>•</span>
+                        <span>{file.symbol_count} symbols</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-secondary)]">No source files analyzed.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            {/* Circular Dependency Detector */}
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#F59E0B]" />
+                Circular Dependency Detector
+              </h3>
+              {insights.circular_dependencies.length === 0 ? (
+                <div className="flex items-center gap-2 text-xs text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded-lg px-3 py-2.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>0 internal circular import cycles detected across analyzed modules.</span>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {insights.circular_dependencies.map((cycle, idx) => (
+                    <div
+                      key={idx}
+                      className="text-xs font-mono bg-[#F59E0B]/10 border border-[#F59E0B]/30 rounded-lg px-3 py-2 text-[#FBBF24] overflow-x-auto"
+                    >
+                      {cycle.join(" → ")}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Contributor Readiness Signals */}
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#22C55E]" />
+                Contributor Readiness Signals
+              </h3>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {insights.readiness_signals.map((sig) => (
+                  <div
+                    key={sig.key}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {sig.present ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium truncate">{sig.label}</div>
+                        {sig.evidence_path && (
+                          <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
+                            {sig.evidence_path}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

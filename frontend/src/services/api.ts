@@ -2,9 +2,11 @@ import type {
   AnalysisStatus,
   AnalyzeResponse,
   ChatResponse,
+  CompareData,
   GitHubIssueItem,
   GraphResponse,
   HealthStatus,
+  InsightsData,
   OverviewData,
   RoadmapResponse,
   SavedAnalysisItem,
@@ -77,6 +79,14 @@ export const api = {
 
   getGraph: (analysisId: string) =>
     request<GraphResponse>(`/api/v1/analyses/${analysisId}/graph`),
+
+  getInsights: (analysisId: string) =>
+    request<InsightsData>(`/api/v1/analyses/${analysisId}/insights`),
+
+  compareAnalyses: (leftId: string, rightId: string) =>
+    request<CompareData>(
+      `/api/v1/analyses/compare?left_id=${encodeURIComponent(leftId)}&right_id=${encodeURIComponent(rightId)}`
+    ),
 
   explainFile: (
     analysisId: string,

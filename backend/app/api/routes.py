@@ -1,7 +1,7 @@
 """RepoMind REST API v1 endpoints."""
 
-from collections import Counter
-from typing import List
+from collections import Counter, defaultdict
+from typing import Dict, List, Set
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, select
@@ -25,21 +25,27 @@ from app.schemas.api_schemas import (
     AnalysisStatusResponse,
     AnalyzeRepositoryRequest,
     AnalyzeRepositoryResponse,
+    CentralModuleStat,
     ChatRequest,
     ChatResponse,
+    CompareRepoSummary,
+    CompareResponse,
     DirectoryStat,
     ExplainFileRequest,
     ExplainFileResponse,
+    FileHotspotStat,
     FileTypeStat,
     GitHubIssueItem,
     GraphEdgeSchema,
     GraphNodeSchema,
     GraphResponse,
+    InsightsResponse,
     IssueGuidanceRequest,
     IssueGuidanceResponse,
     IssuesResponse,
     LanguageStat,
     OverviewResponse,
+    ReadinessSignal,
     RoadmapProgressRequest,
     RoadmapResponse,
     RoadmapStep,
@@ -69,6 +75,95 @@ def _get_analysis_or_404(db: Session, analysis_id: str) -> RepositoryAnalysis:
     if not an:
         raise HTTPException(status_code=404, detail="Analysis not found.")
     return an
+
+
+def _flatten_tree_paths(nodes: List[dict]) -> List[str]:
+    paths: List[str] = []
+    stack = list(nodes or [])
+    while stack:
+        node = stack.pop()
+        p = node.get("path")
+        if p:
+            paths.append(p)
+        for child in node.get("children") or []:
+            stack.append(child)
+    return paths
+
+
+def _detect_internal_cycles(adj: Dict[str, List[str]], max_cycles: int = 8) -> List[List[str]]:
+    """Find directed cycles in internal module dependency graph."""
+    cycles: List[List[str]] = []
+    seen_signatures: Set[tuple] = set()
+    state: Dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+    path: List[str] = []
+
+    def dfs(u: str) -> None:
+        if len(cycles) >= max_cycles:
+            return
+        state[u] = 1
+        path.append(u)
+        for v in adj.get(u, []):
+            if len(cycles) >= max_cycles:
+                break
+            st = state.get(v, 0)
+            if st == 1 and v in path:
+                idx = path.index(v)
+                cyc = path[idx:] + [v]
+                sig = tuple(sorted(cyc[:-1]))
+                if sig not in seen_signatures:
+                    seen_signatures.add(sig)
+                    cycles.append(cyc)
+            elif st == 0:
+                dfs(v)
+        path.pop()
+        state[u] = 2
+
+    for node in sorted(adj.keys()):
+        if len(cycles) >= max_cycles:
+            break
+        if state.get(node, 0) == 0:
+            dfs(node)
+    return cycles
+
+
+def _build_compare_summary(db: Session, an: RepositoryAnalysis, repo: Repository) -> CompareRepoSummary:
+    files = db.execute(
+        select(SourceFile.line_count, SourceFile.symbols_json).where(SourceFile.analysis_id == an.id)
+    ).all()
+    total_lines = sum(lc or 0 for lc, _ in files)
+    total_symbols = sum(len(syms or []) for _, syms in files)
+    edges = db.execute(
+        select(DependencyEdge.edge_type).where(DependencyEdge.analysis_id == an.id)
+    ).scalars().all()
+    internal_edges = sum(1 for et in edges if et == "internal")
+    external_edges = sum(1 for et in edges if et == "external")
+
+    lang_map = an.languages_json or {}
+    total_bytes = sum(lang_map.values()) or 1
+    languages = [
+        LanguageStat(name=k, bytes=v, percentage=round((v / total_bytes) * 100, 1))
+        for k, v in sorted(lang_map.items(), key=lambda x: x[1], reverse=True)
+    ]
+
+    return CompareRepoSummary(
+        analysis_id=an.id,
+        full_name=repo.full_name,
+        html_url=repo.html_url,
+        description=repo.description,
+        primary_language=repo.primary_language,
+        license_name=repo.license_name,
+        stars_count=repo.stars_count,
+        forks_count=repo.forks_count,
+        open_issues_count=repo.open_issues_count,
+        analyzed_files_count=an.analyzed_files_count,
+        total_lines=total_lines,
+        total_symbols=total_symbols,
+        internal_edges=internal_edges,
+        external_edges=external_edges,
+        languages=languages,
+        detected_frameworks=an.detected_frameworks_json or [],
+        detected_dependencies=an.detected_dependencies_json or [],
+    )
 
 
 @router.post("/repositories/analyze", response_model=AnalyzeRepositoryResponse)
@@ -147,6 +242,148 @@ def delete_analysis(analysis_id: str, db: Session = Depends(get_db)):
     db.delete(an)
     db.commit()
     return {"deleted": True}
+
+
+@router.get("/analyses/compare", response_model=CompareResponse)
+def compare_analyses(
+    left_id: str = Query(..., description="First analysis ID"),
+    right_id: str = Query(..., description="Second analysis ID"),
+    db: Session = Depends(get_db),
+):
+    """Compare two analyzed repositories side-by-side using verified metrics."""
+    left_an = _get_analysis_or_404(db, left_id)
+    right_an = _get_analysis_or_404(db, right_id)
+    left_repo = db.get(Repository, left_an.repository_id)
+    right_repo = db.get(Repository, right_an.repository_id)
+    if not left_repo or not right_repo:
+        raise HTTPException(status_code=404, detail="Repository metadata not found.")
+
+    left_summary = _build_compare_summary(db, left_an, left_repo)
+    right_summary = _build_compare_summary(db, right_an, right_repo)
+
+    left_deps = {d.lower(): d for d in left_summary.detected_dependencies}
+    right_deps = {d.lower(): d for d in right_summary.detected_dependencies}
+    shared_deps = sorted(left_deps[k] for k in set(left_deps) & set(right_deps))
+
+    left_fw = {f.lower(): f for f in left_summary.detected_frameworks}
+    right_fw = {f.lower(): f for f in right_summary.detected_frameworks}
+    shared_fw = sorted(left_fw[k] for k in set(left_fw) & set(right_fw))
+
+    return CompareResponse(
+        left=left_summary,
+        right=right_summary,
+        shared_dependencies=shared_deps,
+        shared_frameworks=shared_fw,
+    )
+
+
+@router.get("/analyses/{analysis_id}/insights", response_model=InsightsResponse)
+def get_analysis_insights(analysis_id: str, db: Session = Depends(get_db)):
+    """Compute architectural hubs, file hotspots, import cycles, and contributor readiness signals."""
+    an = _get_analysis_or_404(db, analysis_id)
+    repo = db.get(Repository, an.repository_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found.")
+
+    source_rows = db.execute(
+        select(
+            SourceFile.path,
+            SourceFile.language,
+            SourceFile.line_count,
+            SourceFile.symbols_json,
+        ).where(SourceFile.analysis_id == analysis_id)
+    ).all()
+
+    file_meta = {p: (lang, lc or 0, len(syms or [])) for p, lang, lc, syms in source_rows}
+    total_lines = sum(m[1] for m in file_meta.values())
+    total_symbols = sum(m[2] for m in file_meta.values())
+
+    edges = db.execute(
+        select(DependencyEdge.source_node_id, DependencyEdge.target_node_id, DependencyEdge.edge_type)
+        .where(DependencyEdge.analysis_id == analysis_id)
+    ).all()
+
+    in_deg: Counter = Counter()
+    out_deg: Counter = Counter()
+    adj: Dict[str, List[str]] = defaultdict(list)
+    internal_edges = 0
+    external_edges = 0
+
+    for src, tgt, etype in edges:
+        if etype == "internal":
+            internal_edges += 1
+            out_deg[src] += 1
+            in_deg[tgt] += 1
+            adj[src].append(tgt)
+        elif etype == "external":
+            external_edges += 1
+            out_deg[src] += 1
+
+    central_candidates = set(in_deg.keys()) | {p for p in out_deg.keys() if p in file_meta}
+    central_modules = [
+        CentralModuleStat(
+            path=p,
+            language=file_meta.get(p, (None, 0, 0))[0],
+            in_degree=in_deg[p],
+            out_degree=out_deg[p],
+            line_count=file_meta.get(p, (None, 0, 0))[1],
+        )
+        for p in central_candidates
+        if p in file_meta
+    ]
+    central_modules.sort(key=lambda m: (m.in_degree, m.out_degree, m.line_count), reverse=True)
+
+    largest_files = [
+        FileHotspotStat(
+            path=p,
+            language=lang,
+            line_count=lc or 0,
+            symbol_count=len(syms or []),
+        )
+        for p, lang, lc, syms in source_rows
+    ]
+    largest_files.sort(key=lambda f: (f.line_count, f.symbol_count), reverse=True)
+
+    cycles = _detect_internal_cycles(adj)
+
+    all_paths = _flatten_tree_paths(an.file_tree_json or [])
+    lower_paths = [(p, p.lower()) for p in all_paths]
+
+    def find_match(predicate) -> str | None:
+        for orig, low in lower_paths:
+            if predicate(low):
+                return orig
+        return None
+
+    readme_match = find_match(lambda p: p.endswith("readme.md") or p == "readme" or p.endswith("readme.rst"))
+    license_match = find_match(lambda p: "license" in p.split("/")[-1])
+    contrib_match = find_match(lambda p: "contributing" in p.split("/")[-1])
+    ci_match = find_match(lambda p: p.startswith(".github/workflows/") and (p.endswith(".yml") or p.endswith(".yaml")))
+    tests_match = find_match(lambda p: p.startswith("tests/") or p.startswith("test/") or "/test_" in p or ".test." in p or ".spec." in p)
+    manifest_match = find_match(
+        lambda p: p in ("pyproject.toml", "setup.py", "requirements.txt", "package.json", "cargo.toml", "go.mod")
+    )
+
+    readiness_signals = [
+        ReadinessSignal(key="readme", label="README Documentation", present=bool(readme_match or an.readme_content), evidence_path=readme_match),
+        ReadinessSignal(key="license", label="Open-Source License", present=bool(license_match or repo.license_name), evidence_path=license_match or repo.license_name),
+        ReadinessSignal(key="contributing", label="Contributing Guide", present=bool(contrib_match), evidence_path=contrib_match),
+        ReadinessSignal(key="ci", label="CI/CD Workflows", present=bool(ci_match), evidence_path=ci_match),
+        ReadinessSignal(key="tests", label="Automated Test Suite", present=bool(tests_match), evidence_path=tests_match),
+        ReadinessSignal(key="manifest", label="Dependency Manifest", present=bool(manifest_match), evidence_path=manifest_match),
+    ]
+
+    return InsightsResponse(
+        analysis_id=an.id,
+        total_lines=total_lines,
+        total_symbols=total_symbols,
+        internal_edges=internal_edges,
+        external_edges=external_edges,
+        central_modules=central_modules[:8],
+        largest_files=largest_files[:8],
+        circular_dependencies=cycles,
+        readiness_signals=readiness_signals,
+    )
 
 
 @router.get("/analyses/{analysis_id}/status", response_model=AnalysisStatusResponse)
