@@ -500,6 +500,16 @@ def search_repository_code(
     )
 
 
+@router.get("/github/rate-limit")
+async def get_github_rate_limit():
+    """Return current GitHub REST API rate-limit status (never exposes token)."""
+    gh = GitHubClient()
+    try:
+        return await gh.get_rate_limit()
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
 @router.get("/analyses/{analysis_id}/issues", response_model=IssuesResponse)
 async def get_repository_issues(analysis_id: str, db: Session = Depends(get_db)):
     an = _get_analysis_or_404(db, analysis_id)

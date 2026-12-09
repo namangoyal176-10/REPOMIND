@@ -1,7 +1,8 @@
 """Genuine GitHub REST API client with rate-limit handling and SSRF safety."""
 
 import base64
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -9,6 +10,8 @@ from app.core.config import get_settings
 from app.core.security import sanitize_repo_path
 
 GITHUB_API_BASE = "https://api.github.com"
+_ISSUES_CACHE_TTL_SECONDS = 300.0
+_issues_cache: Dict[Tuple[str, str, int], Tuple[float, List[Dict[str, Any]]]] = {}
 
 
 class GitHubAPIError(Exception):
@@ -40,11 +43,14 @@ class GitHubClient:
                 f"Repository or resource not found ({context}). Note: private repositories are not supported without authorization.",
                 status_code=404,
             )
-        if resp.status_code == 403:
+        if resp.status_code in (403, 429):
             remaining = resp.headers.get("X-RateLimit-Remaining", "")
-            if remaining == "0":
+            reset_raw = resp.headers.get("X-RateLimit-Reset", "")
+            if resp.status_code == 429 or remaining == "0":
+                reset_hint = f" Resets at Unix timestamp {reset_raw}." if reset_raw else ""
                 raise GitHubAPIError(
-                    "GitHub API rate limit exceeded. Configure GITHUB_TOKEN in backend/.env for higher limits (5,000 req/hr).",
+                    "GitHub API rate limit exceeded. Configure GITHUB_TOKEN in backend/.env for higher limits (5,000 req/hr)."
+                    + reset_hint,
                     status_code=429,
                 )
             raise GitHubAPIError(f"GitHub API access forbidden ({context}).", status_code=403)
@@ -149,7 +155,13 @@ class GitHubClient:
         return None
 
     async def get_open_issues(self, owner: str, repo: str, per_page: int = 50) -> List[Dict[str, Any]]:
-        """Fetch genuine open GitHub issues, strictly excluding pull requests."""
+        """Fetch genuine open GitHub issues (excluding PRs) with short-lived TTL caching."""
+        cache_key = (owner.lower(), repo.lower(), per_page)
+        cached = _issues_cache.get(cache_key)
+        now = time.monotonic()
+        if cached and (now - cached[0]) < _ISSUES_CACHE_TTL_SECONDS:
+            return cached[1]
+
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
             try:
                 resp = await client.get(
@@ -163,4 +175,27 @@ class GitHubClient:
         self._handle_error_response(resp, "fetching open issues")
         items = resp.json()
         # GitHub's /issues endpoint includes PRs with a "pull_request" key; exclude them
-        return [item for item in items if "pull_request" not in item]
+        filtered = [item for item in items if "pull_request" not in item]
+        _issues_cache[cache_key] = (now, filtered)
+        return filtered
+
+    async def get_rate_limit(self) -> Dict[str, Any]:
+        """Return safe GitHub REST API core rate-limit status without exposing credentials."""
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            try:
+                resp = await client.get(
+                    f"{GITHUB_API_BASE}/rate_limit",
+                    headers=self.headers,
+                )
+            except httpx.RequestError as exc:
+                raise GitHubAPIError(f"Network error checking GitHub rate limit: {exc}", status_code=502) from exc
+
+        self._handle_error_response(resp, "checking rate limit")
+        core = resp.json().get("resources", {}).get("core", {})
+        return {
+            "authenticated": bool(self.token),
+            "limit": core.get("limit"),
+            "remaining": core.get("remaining"),
+            "used": core.get("used"),
+            "reset": core.get("reset"),
+        }

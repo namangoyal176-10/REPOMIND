@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     """Typed configuration for RepoMind backend."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", "app/.env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
