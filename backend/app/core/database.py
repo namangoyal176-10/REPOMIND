@@ -15,20 +15,25 @@ class Base(DeclarativeBase):
 
 settings = get_settings()
 
-is_sqlite = settings.database_url.startswith("sqlite")
+_db_url = settings.effective_database_url
+is_sqlite = _db_url.startswith("sqlite")
 connect_args = {"check_same_thread": False} if is_sqlite else {}
 
 engine = create_engine(
-    settings.database_url,
+    _db_url,
     connect_args=connect_args,
     pool_pre_ping=True,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+_db_initialized = False
 
 
 def init_db() -> None:
     """Create tables (and pgvector extension when using PostgreSQL)."""
+    global _db_initialized
+    if _db_initialized:
+        return
     if not is_sqlite:
         with engine.begin() as conn:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
@@ -36,6 +41,7 @@ def init_db() -> None:
     from app.models import db_models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _db_initialized = True
 
 
 def get_db() -> Generator[Session, None, None]:

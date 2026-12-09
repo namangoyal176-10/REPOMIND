@@ -1,5 +1,6 @@
 """Application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from typing import List
 
@@ -41,6 +42,17 @@ class Settings(BaseSettings):
     max_total_source_bytes: int = Field(default=10_485_760, alias="MAX_TOTAL_SOURCE_BYTES")
     analysis_timeout_seconds: int = Field(default=120, alias="ANALYSIS_TIMEOUT_SECONDS")
     rate_limit_per_minute: int = Field(default=60, alias="RATE_LIMIT_PER_MINUTE")
+
+    @property
+    def effective_database_url(self) -> str:
+        url = (self.database_url or "").strip()
+        if url.startswith("postgres://"):
+            return "postgresql+psycopg://" + url[len("postgres://"):]
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url[len("postgresql://"):]
+        if (not url or url == "sqlite:///./repomind.db") and os.environ.get("VERCEL"):
+            return "sqlite:////tmp/repomind.db"
+        return url or "sqlite:///./repomind.db"
 
     @property
     def cors_origins(self) -> List[str]:
