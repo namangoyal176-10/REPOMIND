@@ -86,6 +86,7 @@ function WorkspaceContent() {
   const [status, setStatus] = useState<AnalysisStatus | null>(null);
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
+  const [pollTrigger, setPollTrigger] = useState(0);
 
   // Sync URL query param
   useEffect(() => {
@@ -140,13 +141,15 @@ function WorkspaceContent() {
       }
     }
 
+    setSubmitError(null);
+    setStatus(null);
     setOverview(null);
     poll();
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [analysisId]);
+  }, [analysisId, pollTrigger]);
 
   async function handleAnalyzeSubmit(forceRefresh = false) {
     const url = repoInput.trim() || overview?.html_url || "";
@@ -314,8 +317,36 @@ function WorkspaceContent() {
         {/* Body */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
           {submitError && (
-            <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-4 text-sm text-[#EF4444]">
-              {submitError}
+            <div
+              role="alert"
+              className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-4 text-sm text-[#EF4444] flex flex-wrap items-center justify-between gap-3"
+            >
+              <span>{submitError}</span>
+              <div className="flex items-center gap-2">
+                {analysisId && (
+                  <button
+                    type="button"
+                    onClick={() => setPollTrigger((n) => n + 1)}
+                    className="px-3 py-1 rounded-lg border border-[#EF4444]/40 hover:bg-[#EF4444]/15 text-xs font-medium cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("saved")}
+                  className="px-3 py-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] text-[var(--text-primary)] text-xs font-medium cursor-pointer"
+                >
+                  Saved Analyses
+                </button>
+              </div>
+            </div>
+          )}
+
+          {analysisId && !status && !submitError && (
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 flex items-center gap-3 text-sm text-[var(--text-secondary)]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#8B5CF6]" />
+              <span>Loading repository analysis...</span>
             </div>
           )}
 

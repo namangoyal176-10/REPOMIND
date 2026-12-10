@@ -1,5 +1,6 @@
 """RepoMind REST API v1 endpoints."""
 
+import os
 from collections import Counter, defaultdict
 from typing import Dict, List, Set
 
@@ -186,9 +187,14 @@ async def analyze_repository(
 
     if not cached:
         owner, repo_name = full_name.split("/", 1)
-        background_tasks.add_task(
-            run_analysis_pipeline, analysis.id, owner, repo_name, analysis.commit_sha
-        )
+        if os.environ.get("VERCEL"):
+            # Vercel serverless freezes BackgroundTasks after response; run inline
+            await run_analysis_pipeline(analysis.id, owner, repo_name, analysis.commit_sha)
+            db.refresh(analysis)
+        else:
+            background_tasks.add_task(
+                run_analysis_pipeline, analysis.id, owner, repo_name, analysis.commit_sha
+            )
 
     return AnalyzeRepositoryResponse(
         analysis_id=analysis.id,
