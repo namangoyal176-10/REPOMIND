@@ -23,6 +23,11 @@ class Settings(BaseSettings):
 
     # GitHub
     github_token: str = Field(default="", alias="GITHUB_TOKEN")
+    github_client_id: str = Field(default="", alias="GITHUB_CLIENT_ID")
+    github_client_secret: str = Field(default="", alias="GITHUB_CLIENT_SECRET")
+    session_secret: str = Field(default="", alias="SESSION_SECRET")
+    frontend_url: str = Field(default="http://localhost:3000", alias="FRONTEND_URL")
+    backend_url: str = Field(default="http://localhost:8000", alias="BACKEND_URL")
 
     # Gemini AI
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
@@ -61,6 +66,10 @@ class Settings(BaseSettings):
     @property
     def ai_enabled(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_api_key.strip())
+
+    @property
+    def oauth_enabled(self) -> bool:
+        return bool(self.github_client_id.strip() and self.github_client_secret.strip())
 
 
 @lru_cache

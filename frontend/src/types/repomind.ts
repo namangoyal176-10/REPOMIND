@@ -271,3 +271,96 @@ export interface CompareData {
   shared_dependencies: string[];
   shared_frameworks: string[];
 }
+
+export interface HealthScoreCategory {
+  category: string;
+  score: number;
+  max_score: number;
+  detail: string;
+}
+
+export interface SecretFinding {
+  file_path: string;
+  line: number;
+  kind: string;
+  masked_preview: string;
+}
+
+export interface DependencyVuln {
+  package: string;
+  ecosystem: string;
+  id: string;
+  summary: string;
+  advisory_url?: string | null;
+}
+
+export interface HealthScanData {
+  analysis_id: string;
+  overall_score: number;
+  score_breakdown: HealthScoreCategory[];
+  large_files: FileHotspotStat[];
+  circular_dependencies: string[][];
+  secret_findings: SecretFinding[];
+  osv_checked: boolean;
+  vulnerabilities: DependencyVuln[];
+}
+
+export interface PullRequestItem {
+  number: number;
+  title: string;
+  body?: string | null;
+  state: string;
+  user_login: string;
+  created_at: string;
+  updated_at: string;
+  draft: boolean;
+  html_url: string;
+  head_ref: string;
+  base_ref: string;
+}
+
+export interface PullRequestFileDiff {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string | null;
+}
+
+export interface PullReviewData {
+  pull_number: number;
+  title: string;
+  html_url: string;
+  ai_enabled: boolean;
+  review_markdown: string;
+  changed_files: PullRequestFileDiff[];
+}
+
+export interface ContributorItem {
+  login: string;
+  avatar_url?: string | null;
+  html_url?: string | null;
+  contributions: number;
+}
+
+export interface AuthUser {
+  login: string;
+  name?: string | null;
+  avatar_url?: string | null;
+  html_url?: string | null;
+}
+
+export interface AuthStatusData {
+  oauth_enabled: boolean;
+  authenticated: boolean;
+  user?: AuthUser | null;
+}
+
+export interface UserPublicRepo {
+  full_name: string;
+  html_url: string;
+  description?: string | null;
+  language?: string | null;
+  stargazers_count: number;
+  updated_at?: string | null;
+}

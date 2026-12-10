@@ -33,6 +33,9 @@ export function IssuesView({
   const [relevantFiles, setRelevantFiles] = useState<
     { file_path: string; start_line: number; end_line: number; github_url: string }[]
   >([]);
+  const [matchedSymbols, setMatchedSymbols] = useState<string[]>([]);
+  const [relatedGraphFiles, setRelatedGraphFiles] = useState<string[]>([]);
+  const [confidenceNote, setConfidenceNote] = useState<string | null>(null);
   const [loadingGuidance, setLoadingGuidance] = useState(false);
 
   useEffect(() => {
@@ -60,6 +63,9 @@ export function IssuesView({
     setSelectedIssue(issue);
     setGuidance(null);
     setRelevantFiles([]);
+    setMatchedSymbols([]);
+    setRelatedGraphFiles([]);
+    setConfidenceNote(null);
     setLoadingGuidance(true);
     try {
       const res = await api.getIssueGuidance(
@@ -71,6 +77,9 @@ export function IssuesView({
       );
       setGuidance(res.guidance_markdown);
       setRelevantFiles(res.relevant_files);
+      setMatchedSymbols(res.matched_symbols || []);
+      setRelatedGraphFiles(res.related_graph_files || []);
+      setConfidenceNote(res.confidence_note || null);
     } catch (err) {
       setGuidance(err instanceof Error ? err.message : "Failed to generate guidance.");
     } finally {
@@ -235,6 +244,12 @@ export function IssuesView({
                 </div>
               )}
 
+              {confidenceNote && (
+                <div className="rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 px-3 py-2 text-[11px] text-[#22D3EE]">
+                  {confidenceNote}
+                </div>
+              )}
+
               {relevantFiles.length > 0 && (
                 <div className="pt-3 border-t border-[var(--border-color)] space-y-2">
                   <div className="text-xs font-semibold">Candidate Files in Snapshot</div>
@@ -247,6 +262,40 @@ export function IssuesView({
                         className="px-2.5 py-1 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-color)] hover:border-[#22D3EE] text-xs font-mono text-[#22D3EE] cursor-pointer"
                       >
                         {f.file_path}:{f.start_line}-{f.end_line}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {matchedSymbols.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  <div className="text-xs font-semibold">Verified AST Symbols</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {matchedSymbols.map((sym, i) => (
+                      <span
+                        key={i}
+                        className="px-2 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[11px] font-mono text-[#A78BFA]"
+                      >
+                        {sym}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {relatedGraphFiles.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  <div className="text-xs font-semibold">1-Hop Dependency Neighbors</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {relatedGraphFiles.map((gf) => (
+                      <button
+                        key={gf}
+                        type="button"
+                        onClick={() => onOpenFile(gf)}
+                        className="px-2 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] hover:border-[#8B5CF6] text-[11px] font-mono cursor-pointer"
+                      >
+                        {gf}
                       </button>
                     ))}
                   </div>

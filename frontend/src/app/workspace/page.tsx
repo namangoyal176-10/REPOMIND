@@ -14,6 +14,7 @@ import {
   Compass,
   FolderTree,
   GitBranch,
+  GitPullRequest,
   Github,
   LayoutDashboard,
   Loader2,
@@ -22,6 +23,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
@@ -37,6 +39,8 @@ import { CodeSearchView } from "@/features/workspace/CodeSearchView";
 import { IssuesView } from "@/features/workspace/IssuesView";
 import { RoadmapView } from "@/features/workspace/RoadmapView";
 import { CompareView } from "@/features/workspace/CompareView";
+import { HealthSecurityView } from "@/features/workspace/HealthSecurityView";
+import { PullReviewsView } from "@/features/workspace/PullReviewsView";
 import {
   SavedAnalysesView,
   SettingsView,
@@ -46,9 +50,11 @@ type WorkspaceTab =
   | "overview"
   | "explorer"
   | "architecture"
+  | "health"
   | "assistant"
   | "search"
   | "issues"
+  | "pulls"
   | "roadmap"
   | "compare"
   | "saved"
@@ -58,9 +64,11 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: React.ElementType; req
   { id: "overview", label: "Overview", icon: LayoutDashboard, requiresRepo: true },
   { id: "explorer", label: "File Explorer", icon: FolderTree, requiresRepo: true },
   { id: "architecture", label: "Architecture", icon: GitBranch, requiresRepo: true },
+  { id: "health", label: "Health & Security", icon: ShieldCheck, requiresRepo: true },
   { id: "assistant", label: "AI Assistant", icon: Bot, requiresRepo: true },
   { id: "search", label: "Code Search", icon: Search, requiresRepo: true },
   { id: "issues", label: "Open Issues", icon: AlertCircle, requiresRepo: true },
+  { id: "pulls", label: "PR Reviews", icon: GitPullRequest, requiresRepo: true },
   { id: "roadmap", label: "Contribution Roadmap", icon: Compass, requiresRepo: true },
   { id: "compare", label: "Compare Repos", icon: ArrowLeftRight },
   { id: "saved", label: "Saved Analyses", icon: Bookmark },
@@ -384,7 +392,19 @@ function WorkspaceContent() {
             />
           )}
           {activeTab === "saved" && (
-            <SavedAnalysesView onSelectAnalysis={selectSavedAnalysis} />
+            <SavedAnalysesView
+              onSelectAnalysis={selectSavedAnalysis}
+              onAnalyzeUrl={(url) => {
+                setRepoInput(url);
+                api.analyzeRepository(url).then((res) => {
+                  setAnalysisId(res.analysis_id);
+                  setActiveTab("overview");
+                  router.replace(`/workspace?analysisId=${encodeURIComponent(res.analysis_id)}`);
+                }).catch((err) => {
+                  setSubmitError(err instanceof Error ? err.message : "Analysis request failed.");
+                });
+              }}
+            />
           )}
           {activeTab === "settings" && <SettingsView />}
 
@@ -404,6 +424,15 @@ function WorkspaceContent() {
                   analysisId={overview.analysis_id}
                   onOpenFile={openFileInExplorer}
                 />
+              )}
+              {activeTab === "health" && (
+                <HealthSecurityView
+                  analysisId={overview.analysis_id}
+                  onOpenFile={openFileInExplorer}
+                />
+              )}
+              {activeTab === "pulls" && (
+                <PullReviewsView analysisId={overview.analysis_id} />
               )}
               {activeTab === "assistant" && (
                 <AiAssistantView
