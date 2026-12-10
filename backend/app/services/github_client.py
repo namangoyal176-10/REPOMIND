@@ -199,3 +199,57 @@ class GitHubClient:
             "used": core.get("used"),
             "reset": core.get("reset"),
         }
+
+    async def get_open_pulls(self, owner: str, repo: str, per_page: int = 25) -> List[Dict[str, Any]]:
+        """Fetch open pull requests for a repository."""
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+            try:
+                resp = await client.get(
+                    f"{GITHUB_API_BASE}/repos/{owner}/{repo}/pulls",
+                    params={"state": "open", "per_page": per_page, "sort": "updated", "direction": "desc"},
+                    headers=self.headers,
+                )
+            except httpx.RequestError as exc:
+                raise GitHubAPIError(f"Network error fetching pull requests: {exc}", status_code=502) from exc
+
+        self._handle_error_response(resp, "fetching open pull requests")
+        return resp.json()
+
+    async def get_pull_files(self, owner: str, repo: str, pull_number: int) -> List[Dict[str, Any]]:
+        """Fetch changed files and diff patches for a specific pull request."""
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+            try:
+                resp = await client.get(
+                    f"{GITHUB_API_BASE}/repos/{owner}/{repo}/pulls/{pull_number}/files",
+                    params={"per_page": 30},
+                    headers=self.headers,
+                )
+            except httpx.RequestError as exc:
+                raise GitHubAPIError(f"Network error fetching PR #{pull_number} files: {exc}", status_code=502) from exc
+
+        self._handle_error_response(resp, f"fetching PR #{pull_number} files")
+        return resp.json()
+
+    async def get_contributors(self, owner: str, repo: str, per_page: int = 10) -> List[Dict[str, Any]]:
+        """Fetch top public contributors for repository activity signals."""
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            try:
+                resp = await client.get(
+                    f"{GITHUB_API_BASE}/repos/{owner}/{repo}/contributors",
+                    params={"per_page": per_page},
+                    headers=self.headers,
+                )
+            except httpx.RequestError:
+                return []
+        if resp.status_code != 200:
+            return []
+        return [
+            {
+                "login": c.get("login"),
+                "avatar_url": c.get("avatar_url"),
+                "html_url": c.get("html_url"),
+                "contributions": c.get("contributions", 0),
+            }
+            for c in resp.json()
+            if isinstance(c, dict)
+        ]

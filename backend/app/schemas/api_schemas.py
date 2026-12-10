@@ -233,6 +233,9 @@ class IssueGuidanceResponse(BaseModel):
     ai_enabled: bool
     guidance_markdown: str
     relevant_files: List[Citation] = []
+    matched_symbols: List[str] = []
+    related_graph_files: List[str] = []
+    confidence_note: Optional[str] = None
 
 
 class RoadmapStep(BaseModel):
@@ -342,3 +345,80 @@ class CompareResponse(BaseModel):
     right: CompareRepoSummary
     shared_dependencies: List[str]
     shared_frameworks: List[str]
+
+
+class HealthScoreCategory(BaseModel):
+    category: str
+    score: int
+    max_score: int
+    detail: str
+
+
+class SecretFinding(BaseModel):
+    file_path: str
+    line: int
+    kind: str
+    masked_preview: str
+
+
+class DependencyVuln(BaseModel):
+    package: str
+    ecosystem: str
+    id: str
+    summary: str
+    advisory_url: Optional[str] = None
+
+
+class HealthScanResponse(BaseModel):
+    analysis_id: str
+    overall_score: int
+    score_breakdown: List[HealthScoreCategory]
+    large_files: List[FileHotspotStat]
+    circular_dependencies: List[List[str]]
+    secret_findings: List[SecretFinding]
+    osv_checked: bool
+    vulnerabilities: List[DependencyVuln]
+
+
+class PullRequestItem(BaseModel):
+    number: int
+    title: str
+    body: Optional[str] = None
+    state: str
+    user_login: str
+    created_at: str
+    updated_at: str
+    draft: bool = False
+    html_url: str
+    head_ref: str
+    base_ref: str
+
+
+class PullsResponse(BaseModel):
+    analysis_id: str
+    repository_full_name: str
+    pulls: List[PullRequestItem]
+
+
+class PullRequestFileDiff(BaseModel):
+    filename: str
+    status: str
+    additions: int
+    deletions: int
+    patch: Optional[str] = None
+
+
+class PullReviewResponse(BaseModel):
+    pull_number: int
+    title: str
+    html_url: str
+    ai_enabled: bool
+    review_markdown: str
+    changed_files: List[PullRequestFileDiff]
+
+
+class ContributorItem(BaseModel):
+    login: str
+    avatar_url: Optional[str] = None
+    html_url: Optional[str] = None
+    contributions: int

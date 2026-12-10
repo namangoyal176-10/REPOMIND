@@ -31,6 +31,8 @@ from app.schemas.api_schemas import (
     ChatResponse,
     CompareRepoSummary,
     CompareResponse,
+    ContributorItem,
+    DependencyVuln,
     DirectoryStat,
     ExplainFileRequest,
     ExplainFileResponse,
@@ -40,12 +42,18 @@ from app.schemas.api_schemas import (
     GraphEdgeSchema,
     GraphNodeSchema,
     GraphResponse,
+    HealthScanResponse,
+    HealthScoreCategory,
     InsightsResponse,
     IssueGuidanceRequest,
     IssueGuidanceResponse,
     IssuesResponse,
     LanguageStat,
     OverviewResponse,
+    PullRequestFileDiff,
+    PullRequestItem,
+    PullReviewResponse,
+    PullsResponse,
     ReadinessSignal,
     RoadmapProgressRequest,
     RoadmapResponse,
@@ -54,6 +62,7 @@ from app.schemas.api_schemas import (
     SearchRequest,
     SearchResponse,
     SearchResultItem,
+    SecretFinding,
     SourceFileDetail,
     SymbolInfo,
     TreeNode,
@@ -65,6 +74,11 @@ from app.services.analysis_service import (
     start_or_get_analysis,
 )
 from app.services.github_client import GitHubAPIError, GitHubClient
+from app.services.health_scanner import (
+    compute_health_score,
+    query_osv_vulnerabilities,
+    scan_source_secrets,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["repomind"])
 settings = get_settings()
@@ -810,25 +824,75 @@ def generate_issue_guidance(
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found.")
 
-    ai = GeminiAIProvider()
-    if not ai.is_available:
-        return IssueGuidanceResponse(
-            issue_number=payload.issue_number,
-            ai_enabled=False,
-            guidance_markdown=(
-                "AI Contribution Guidance requires `GEMINI_API_KEY` in `backend/.env`. "
-                "You can still inspect the verified GitHub issue details and search the codebase."
-            ),
-            relevant_files=[],
-        )
-
-    _, retrieved = search_code_chunks(
+    search_mode, retrieved = search_code_chunks(
         db=db,
         analysis_id=analysis_id,
         query=f"{payload.issue_title} {(payload.issue_body or '')[:300]}",
         mode="auto",
         limit=5,
     )
+
+    retrieved_paths = list(dict.fromkeys(c["file_path"] for c in retrieved))
+
+    # Extract verified AST symbols from retrieved files
+    matched_symbols: List[str] = []
+    if retrieved_paths:
+        sym_rows = db.execute(
+            select(SourceFile.path, SourceFile.symbols_json)
+            .where(SourceFile.analysis_id == analysis_id, SourceFile.path.in_(retrieved_paths))
+        ).all()
+        for fpath, syms in sym_rows:
+            for s in (syms or [])[:4]:
+                if isinstance(s, dict) and s.get("name"):
+                    matched_symbols.append(f"{fpath}:{s['name']} ({s.get('kind', 'symbol')})")
+
+    # Traverse 1-hop internal dependency neighbors from the graph
+    related_graph_files: List[str] = []
+    if retrieved_paths:
+        edge_rows = db.execute(
+            select(DependencyEdge.source_key, DependencyEdge.target_key)
+            .where(
+                DependencyEdge.analysis_id == analysis_id,
+                DependencyEdge.edge_type == "internal",
+            )
+        ).all()
+        neighbors: Set[str] = set()
+        ret_set = set(retrieved_paths)
+        for src, tgt in edge_rows:
+            if src in ret_set and tgt not in ret_set:
+                neighbors.add(tgt)
+            elif tgt in ret_set and src not in ret_set:
+                neighbors.add(src)
+        related_graph_files = sorted(neighbors)[:6]
+
+    file_lines = {
+        path: lc
+        for path, lc in db.execute(
+            select(SourceFile.path, SourceFile.line_count).where(SourceFile.analysis_id == analysis_id)
+        ).all()
+    }
+
+    ai = GeminiAIProvider()
+    if not ai.is_available:
+        static_citations = validate_citations(
+            answer_text="",
+            files_line_counts=file_lines,
+            repo_html_url=repo.html_url,
+            commit_sha=an.commit_sha,
+            fallback_chunks=retrieved,
+        )
+        return IssueGuidanceResponse(
+            issue_number=payload.issue_number,
+            ai_enabled=False,
+            guidance_markdown=(
+                "AI Contribution Guidance requires `GEMINI_API_KEY` in `backend/.env`. "
+                "Static issue-to-code mapping below was computed from keyword search, AST symbols, and the dependency graph."
+            ),
+            relevant_files=static_citations,
+            matched_symbols=matched_symbols[:10],
+            related_graph_files=related_graph_files,
+            confidence_note=f"Static mapping via {search_mode} retrieval + AST + 1-hop dependency graph (AI disabled).",
+        )
 
     guidance = ai.generate_issue_guidance(
         repo_full_name=repo.full_name,
@@ -839,12 +903,6 @@ def generate_issue_guidance(
         context_chunks=retrieved,
     ) or "Unable to generate guidance."
 
-    file_lines = {
-        path: lc
-        for path, lc in db.execute(
-            select(SourceFile.path, SourceFile.line_count).where(SourceFile.analysis_id == analysis_id)
-        ).all()
-    }
     citations = validate_citations(
         answer_text=guidance,
         files_line_counts=file_lines,
@@ -858,7 +916,200 @@ def generate_issue_guidance(
         ai_enabled=True,
         guidance_markdown=guidance,
         relevant_files=citations,
+        matched_symbols=matched_symbols[:10],
+        related_graph_files=related_graph_files,
+        confidence_note=(
+            f"Grounded via {search_mode} retrieval ({len(retrieved)} chunks), "
+            f"{len(matched_symbols)} verified AST symbols, and {len(related_graph_files)} 1-hop graph neighbors. "
+            "Implementation strategy is AI-recommended; verify against maintainer comments before claiming."
+        ),
     )
+
+
+@router.get("/analyses/{analysis_id}/health-scan", response_model=HealthScanResponse)
+async def get_health_scan(analysis_id: str, db: Session = Depends(get_db)):
+    """Run deterministic repository health, secret hygiene, and OSV.dev vulnerability scan."""
+    an = _get_analysis_or_404(db, analysis_id)
+    repo = db.get(Repository, an.repository_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found.")
+
+    source_rows = db.execute(
+        select(SourceFile.path, SourceFile.language, SourceFile.line_count, SourceFile.symbols_json, SourceFile.content)
+        .where(SourceFile.analysis_id == analysis_id)
+    ).all()
+
+    large_files = [
+        FileHotspotStat(path=p, language=lang, line_count=lc or 0, symbol_count=len(syms or []))
+        for p, lang, lc, syms, _ in source_rows
+        if (lc or 0) > 400
+    ]
+    large_files.sort(key=lambda f: f.line_count, reverse=True)
+
+    edge_rows = db.execute(
+        select(DependencyEdge.source_key, DependencyEdge.target_key)
+        .where(DependencyEdge.analysis_id == analysis_id, DependencyEdge.edge_type == "internal")
+    ).all()
+    adj: Dict[str, List[str]] = defaultdict(list)
+    for src, tgt in edge_rows:
+        adj[src].append(tgt)
+    cycles = _detect_internal_cycles(adj)
+
+    secret_matches = scan_source_secrets([(p, content) for p, _, _, _, content in source_rows])
+    osv_checked, vulns = await query_osv_vulnerabilities(
+        an.detected_dependencies_json or [],
+        repo.primary_language,
+    )
+
+    all_paths = _flatten_tree_paths(an.file_tree_json or [])
+    lower_paths = [p.lower() for p in all_paths]
+    has_readme = bool(an.readme_content or any(p.endswith("readme.md") or p == "readme" or p.endswith("readme.rst") for p in lower_paths))
+    has_license = bool(repo.license_name or any("license" in p.split("/")[-1] for p in lower_paths))
+    has_contributing = any("contributing" in p.split("/")[-1] for p in lower_paths)
+    has_ci = any(p.startswith(".github/workflows/") and (p.endswith(".yml") or p.endswith(".yaml")) for p in lower_paths)
+    has_tests = any(p.startswith("tests/") or p.startswith("test/") or "/test_" in p or ".test." in p or ".spec." in p for p in lower_paths)
+
+    overall_score, breakdown = compute_health_score(
+        has_readme=has_readme,
+        has_license=has_license,
+        has_contributing=has_contributing,
+        has_tests=has_tests,
+        has_ci=has_ci,
+        circular_count=len(cycles),
+        large_file_count=len(large_files),
+        total_analyzed_files=max(1, len(source_rows)),
+        secret_findings_count=len(secret_matches),
+        osv_vulns_count=len(vulns),
+    )
+
+    return HealthScanResponse(
+        analysis_id=analysis_id,
+        overall_score=overall_score,
+        score_breakdown=[HealthScoreCategory(**b) for b in breakdown],
+        large_files=large_files[:10],
+        circular_dependencies=cycles,
+        secret_findings=[SecretFinding(**s) for s in secret_matches],
+        osv_checked=osv_checked,
+        vulnerabilities=[DependencyVuln(**v) for v in vulns],
+    )
+
+
+@router.get("/analyses/{analysis_id}/pulls", response_model=PullsResponse)
+async def get_repository_pulls(analysis_id: str, db: Session = Depends(get_db)):
+    """Fetch genuine open pull requests for the analyzed repository."""
+    an = _get_analysis_or_404(db, analysis_id)
+    repo = db.get(Repository, an.repository_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found.")
+
+    gh = GitHubClient()
+    try:
+        raw_pulls = await gh.get_open_pulls(repo.owner, repo.name)
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    pulls = [
+        PullRequestItem(
+            number=p["number"],
+            title=p["title"],
+            body=(p.get("body") or "")[:2000],
+            state=p.get("state", "open"),
+            user_login=(p.get("user") or {}).get("login", "unknown"),
+            created_at=p.get("created_at", ""),
+            updated_at=p.get("updated_at", ""),
+            draft=bool(p.get("draft", False)),
+            html_url=p.get("html_url", ""),
+            head_ref=(p.get("head") or {}).get("ref", ""),
+            base_ref=(p.get("base") or {}).get("ref", ""),
+        )
+        for p in raw_pulls
+    ]
+    return PullsResponse(
+        analysis_id=analysis_id,
+        repository_full_name=repo.full_name,
+        pulls=pulls,
+    )
+
+
+@router.post("/analyses/{analysis_id}/pulls/{pull_number}/review", response_model=PullReviewResponse)
+async def review_repository_pull(
+    analysis_id: str,
+    pull_number: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Fetch PR diff files and generate a diff-grounded AI code review (never auto-published)."""
+    rate_limiter.check(request)
+    an = _get_analysis_or_404(db, analysis_id)
+    repo = db.get(Repository, an.repository_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found.")
+
+    gh = GitHubClient()
+    try:
+        raw_pulls = await gh.get_open_pulls(repo.owner, repo.name)
+        pr_meta = next((p for p in raw_pulls if p["number"] == pull_number), None)
+        raw_files = await gh.get_pull_files(repo.owner, repo.name, pull_number)
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    changed_files = [
+        PullRequestFileDiff(
+            filename=f.get("filename", ""),
+            status=f.get("status", "modified"),
+            additions=f.get("additions", 0),
+            deletions=f.get("deletions", 0),
+            patch=(f.get("patch") or "")[:4000] if f.get("patch") else None,
+        )
+        for f in raw_files[:20]
+    ]
+
+    title = pr_meta["title"] if pr_meta else f"Pull Request #{pull_number}"
+    html_url = pr_meta["html_url"] if pr_meta else f"{repo.html_url}/pull/{pull_number}"
+    body = pr_meta.get("body") if pr_meta else None
+
+    ai = GeminiAIProvider()
+    if not ai.is_available:
+        return PullReviewResponse(
+            pull_number=pull_number,
+            title=title,
+            html_url=html_url,
+            ai_enabled=False,
+            review_markdown=(
+                "AI Pull Request Review requires `GEMINI_API_KEY` in `backend/.env`. "
+                "You can still inspect the changed files and diff patches below."
+            ),
+            changed_files=changed_files,
+        )
+
+    review_md = ai.review_pull_request(
+        repo_full_name=repo.full_name,
+        pull_number=pull_number,
+        pull_title=title,
+        pull_body=body,
+        file_diffs=raw_files,
+    ) or "Unable to generate AI review for this pull request."
+
+    return PullReviewResponse(
+        pull_number=pull_number,
+        title=title,
+        html_url=html_url,
+        ai_enabled=True,
+        review_markdown=review_md,
+        changed_files=changed_files,
+    )
+
+
+@router.get("/analyses/{analysis_id}/contributors", response_model=List[ContributorItem])
+async def get_repository_contributors(analysis_id: str, db: Session = Depends(get_db)):
+    """Fetch top public contributors for the analyzed repository."""
+    an = _get_analysis_or_404(db, analysis_id)
+    repo = db.get(Repository, an.repository_id)
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found.")
+    gh = GitHubClient()
+    items = await gh.get_contributors(repo.owner, repo.name)
+    return [ContributorItem(**c) for c in items]
 
 
 @router.post("/analyses/{analysis_id}/roadmap", response_model=RoadmapResponse)

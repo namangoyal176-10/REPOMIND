@@ -1,18 +1,24 @@
 import type {
   AnalysisStatus,
   AnalyzeResponse,
+  AuthStatusData,
   ChatResponse,
   CompareData,
+  ContributorItem,
   GitHubIssueItem,
   GraphResponse,
+  HealthScanData,
   HealthStatus,
   InsightsData,
   OverviewData,
+  PullRequestItem,
+  PullReviewData,
   RoadmapResponse,
   SavedAnalysisItem,
   SearchResponse,
   SourceFileDetail,
   TreeNode,
+  UserPublicRepo,
 } from "@/types/repomind";
 
 const API_BASE =
@@ -20,6 +26,7 @@ const API_BASE =
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -138,6 +145,9 @@ export const api = {
       issue_number: number;
       ai_enabled: boolean;
       guidance_markdown: string;
+      matched_symbols?: string[];
+      related_graph_files?: string[];
+      confidence_note?: string | null;
       relevant_files: {
         file_path: string;
         start_line: number;
@@ -162,4 +172,34 @@ export const api = {
         body: JSON.stringify({ completed_steps }),
       }
     ),
+
+  getHealthScan: (analysisId: string) =>
+    request<HealthScanData>(`/api/v1/analyses/${analysisId}/health-scan`),
+
+  getPulls: (analysisId: string) =>
+    request<{
+      analysis_id: string;
+      repository_full_name: string;
+      pulls: PullRequestItem[];
+    }>(`/api/v1/analyses/${analysisId}/pulls`),
+
+  reviewPull: (analysisId: string, pullNumber: number) =>
+    request<PullReviewData>(
+      `/api/v1/analyses/${analysisId}/pulls/${pullNumber}/review`,
+      { method: "POST" }
+    ),
+
+  getContributors: (analysisId: string) =>
+    request<ContributorItem[]>(`/api/v1/analyses/${analysisId}/contributors`),
+
+  getAuthStatus: () => request<AuthStatusData>("/api/v1/auth/status"),
+
+  getUserRepos: () => request<UserPublicRepo[]>("/api/v1/auth/repos"),
+
+  logout: () =>
+    request<{ authenticated: boolean }>("/api/v1/auth/logout", {
+      method: "POST",
+    }),
+
+  getGitHubLoginUrl: () => `${API_BASE}/api/v1/auth/github/login`,
 };

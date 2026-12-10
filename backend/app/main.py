@@ -13,6 +13,7 @@ if _BACKEND_ROOT not in sys.path:
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
+from app.api.auth_routes import auth_router  # noqa: E402
 from app.api.routes import router as v1_router  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.database import init_db, is_sqlite  # noqa: E402
@@ -54,6 +55,7 @@ async def ensure_database_middleware(request: Request, call_next):
 
 
 app.include_router(v1_router)
+app.include_router(auth_router)
 
 
 @app.get("/", tags=["system"])
